@@ -2,6 +2,16 @@
 
 ### 🚀 Features
 
+### 🔧 Klipper 0.14.0 Compatibility
+- **No longer support `max_accel_to_decel`** (removed in Klipper 0.14.0)
+- **Only support `minimum_cruise_ratio`** going forward
+- Enable `minimum_cruise_ratio: 0.5` by default in all kinematics configs
+- Update `END_PRINT` macro to only use `minimum_cruise_ratio`
+
+### 🚀 Features
+
+- Add axis twist compensation support with a dockable probe aware calibration wizard (per-size configs, CALIBRATE_AXIS_TWIST / QUERY_AXIS_TWIST_COMPENSATION / CLEAR_AXIS_TWIST_COMPENSATION macros)
+- Add dockable probe aware SCREWS_TILT_CALCULATE wrapper with per-size screws_tilt configs
 - Add Cartographer ADXL configs
 - Allow non-temperature_sensor chamber sensors in heatsoak
 - Add Fysetc SB Combo V2 support
@@ -43,6 +53,11 @@
 
 ### 🐛 Bug Fixes
 
+- Fix aux fan tach monitoring disabled before end-print run-down
+- Fix aux fan M106/M107 bridge to not break config load when no [fan] section is defined (moved bridge to fan_bridge.cfg, included only from configs that define [fan])
+- Add `aux_fan_vent_temp > 0` guard to vent condition so room temperature no longer triggers a 2-minute delay
+- Start aux fan tach monitoring before the chamber vent in START_PRINT
+- Stop aux fan at end of `_MODULE_HEATSOAK_BED` to prevent run-away fan when chamber_soak is omitted
 - Relax chamber heatsoak temperature check
 - Use contact home action for Beacon
 - Correct BTT EBB GEN2 fan aliases

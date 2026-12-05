@@ -6,8 +6,11 @@
 
 /*.cfg
 /*.conf
+/*.log
 /.VERSION
 /scripts/K-ShakeTune
+/klipper
+/moonraker/z_calibration.conf
 
 
 # -------------------------------------------------------------------

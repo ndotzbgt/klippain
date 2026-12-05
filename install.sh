@@ -3,9 +3,11 @@
 ###### AUTOMATED INSTALL AND UPDATE SCRIPT ######
 #################################################
 # Written by yomgui1 & Frix_x
-# @version: 1.3
+# @version: 1.5
 
 # CHANGELOG:
+#   v1.5: added post-update orchestrator for variable sync, module detection,
+#           and changelog digest
 #   v1.4: added Shake&Tune install call
 #   v1.3: - added a warning on first install to be sure the user wants to install klippain and fixed a bug
 #           where some artefacts of the old user config where still present after the install (harmless bug but not clean)
@@ -24,14 +26,42 @@ USER_CONFIG_PATH="${HOME}/printer_data/config"
 FRIX_CONFIG_PATH="${HOME}/klippain_config"
 # Path used to store backups when updating (backups are automatically dated when saved inside)
 BACKUP_PATH="${HOME}/klippain_config_backups"
+# Path for the previous version file (used by post-update orchestrator)
+PREVIOUS_VERSION_PATH="${HOME}/klippain_config/.previous_commit"
 # Where the Klipper folder is located (ie. the internal Klipper firmware machinery)
 KLIPPER_PATH="${HOME}/klipper"
-# Branch from Frix-x/klippain repo to use during install (default: main)
-FRIX_BRANCH="main"
+# Fork selection: defaults to Frix-x/klippain (overridden by select_fork)
+FORK_NAME="Klippain"
+FORK_REPO_URL="https://github.com/Frix-x/klippain.git"
+FORK_BRANCH="main"
+FORK_RELEASES_URL="https://github.com/Frix-x/klippain/releases"
+FORK_SHAKETUNE_URL="https://raw.githubusercontent.com/Frix-x/klippain-shaketune/main/install.sh"
+# The auto z calibration plugin lives in its own repository and is tracked
+# by the moonraker/z_calibration.conf update_manager entry, so it needs its
+# own fork URL (overridden by select_fork as well)
+FORK_ZCALIB_REPO_URL="https://github.com/protoloft/klipper_z_calibration.git"
 
 
 set -eu
 export LC_ALL=C
+
+# Detect non-interactive mode (e.g. when called by Moonraker update manager)
+function is_non_interactive {
+    [ ! -t 0 ] && [ ! -e /dev/tty ]
+}
+
+# Step 0: Save the previous commit hash before moonraker updates the repo.
+#         This must be called BEFORE the git pull that moonraker performs.
+function save_previous_version {
+    if [ -f "${FRIX_CONFIG_PATH}/.git/HEAD" ]; then
+        local previous_hash
+        previous_hash="$(git -C ${FRIX_CONFIG_PATH} rev-parse HEAD 2>/dev/null || echo '')"
+        if [ -n "${previous_hash}" ]; then
+            echo "${previous_hash}" > "${PREVIOUS_VERSION_PATH}"
+            printf "[UPDATE] Previous version saved: %s\n" "${previous_hash:0:8}"
+        fi
+    fi
+}
 
 # Step 1: Verify that the script is not run as root and Klipper is installed.
 #         Then if it's a first install, warn and ask the user if he is sure to proceed
@@ -53,6 +83,12 @@ function preflight_checks {
         echo "[PRE-CHECK] New installation of Klippain detected!"
         echo "[PRE-CHECK] This install script will WIPE AND REPLACE your current Klipper config with the full Klippain system (a backup will be kept)"
         echo "[PRE-CHECK] Be sure that the printer is idle before continuing!"
+
+        if is_non_interactive; then
+            echo "[PRE-CHECK] Non-interactive mode detected. First install requires a terminal."
+            echo "[PRE-CHECK] Run this script manually from an SSH session to proceed."
+            exit -1
+        fi
         
         read < /dev/tty -rp "[PRE-CHECK] Are you sure want to proceed and install Klippain? (y/N) " install_klippain_answer
         if [[ -z "$install_klippain_answer" ]]; then
@@ -70,16 +106,126 @@ function preflight_checks {
 }
 
 
+# Step 1b: Detect or select which Klippain fork to install/update
+function select_fork {
+    local remote_url fork_choice
+
+    # If the repo already exists, try to auto-detect from the git remote
+    if [ -d "${FRIX_CONFIG_PATH}/.git" ]; then
+        remote_url="$(git -C "${FRIX_CONFIG_PATH}" remote get-url origin 2>/dev/null || echo '')"
+
+        local detected=false
+        if [[ "${remote_url}" == *"ndotzbgt/klippain"* ]]; then
+            FORK_NAME="BleedingPain"
+            FORK_REPO_URL="https://github.com/ndotzbgt/klippain.git"
+            FORK_BRANCH="bleedingpain"
+            FORK_RELEASES_URL="https://github.com/ndotzbgt/klippain/releases"
+            FORK_ZCALIB_REPO_URL="https://github.com/ndotzbgt/klipper_z_calibration.git"
+            printf "[DETECT] Detected fork: ndotzbgt/klippain (bleedingpain branch)\n"
+            detected=true
+        elif [[ "${remote_url}" == *"Frix-x/klippain"* ]]; then
+            FORK_NAME="Klippain"
+            FORK_REPO_URL="https://github.com/Frix-x/klippain.git"
+            FORK_BRANCH="main"
+            FORK_RELEASES_URL="https://github.com/Frix-x/klippain/releases"
+            FORK_ZCALIB_REPO_URL="https://github.com/protoloft/klipper_z_calibration.git"
+            printf "[DETECT] Detected fork: Frix-x/klippain (main branch)\n"
+            detected=true
+        else
+            printf "[DETECT] Unknown remote: %s\n" "${remote_url}"
+        fi
+
+        if [ "${detected}" = true ]; then
+            if is_non_interactive; then
+                printf "[DETECT] Non-interactive mode, using detected fork: %s (%s branch)\n\n" "${FORK_NAME}" "${FORK_BRANCH}"
+                return 0
+            fi
+
+            read < /dev/tty -rp "[DETECT] Is this correct? (Y/n) " fork_choice
+            if [[ -z "$fork_choice" ]]; then
+                fork_choice="y"
+            fi
+            fork_choice="${fork_choice,,}"
+
+            if [[ "$fork_choice" =~ ^(yes|y)$ ]]; then
+                printf "[DETECT] Using fork: %s (%s branch)\n\n" "${FORK_NAME}" "${FORK_BRANCH}"
+                return 0
+            fi
+            # If user said no, fall through to interactive menu
+        fi
+    fi
+
+    # Interactive selection for first install or when user rejected auto-detect
+    printf "\nWhich Klippain variant are you installing?\n\n"
+    echo "  1) Klippain       (Frix-x/klippain)       - main branch"
+    echo "  2) BleedingPain   (ndotzbgt/klippain)     - bleedingpain branch"
+    echo ""
+
+    read < /dev/tty -rp "Select [1-2]: " fork_choice
+    case "${fork_choice}" in
+        2)
+            FORK_NAME="BleedingPain"
+            FORK_REPO_URL="https://github.com/ndotzbgt/klippain.git"
+            FORK_BRANCH="bleedingpain"
+            FORK_RELEASES_URL="https://github.com/ndotzbgt/klippain/releases"
+            FORK_ZCALIB_REPO_URL="https://github.com/ndotzbgt/klipper_z_calibration.git"
+            ;;
+        *)
+            FORK_NAME="Klippain"
+            FORK_REPO_URL="https://github.com/Frix-x/klippain.git"
+            FORK_BRANCH="main"
+            FORK_RELEASES_URL="https://github.com/Frix-x/klippain/releases"
+            FORK_ZCALIB_REPO_URL="https://github.com/protoloft/klipper_z_calibration.git"
+            ;;
+    esac
+
+    printf "[SELECT] Using fork: %s (%s branch)\n\n" "${FORK_NAME}" "${FORK_BRANCH}"
+}
+
+
+# Step 1c: Patch the moonraker configs to match the selected fork
+function patch_moonraker_config {
+    local moonraker_conf="${USER_CONFIG_PATH}/moonraker/base.conf"
+    local z_calibration_conf="${USER_CONFIG_PATH}/moonraker/z_calibration.conf"
+
+    if [ ! -f "${moonraker_conf}" ]; then
+        printf "[MOONRAKER] base.conf not found, skipping patch.\n\n"
+        return 0
+    fi
+
+    # Patch origin URL and primary_branch to match the selected fork
+    sed -i "s|^origin:.*|origin: ${FORK_REPO_URL}|" "${moonraker_conf}"
+    sed -i "s|^primary_branch:.*|primary_branch: ${FORK_BRANCH}|" "${moonraker_conf}"
+
+    printf "[MOONRAKER] Patched base.conf: origin=${FORK_REPO_URL}, branch=${FORK_BRANCH}\n\n"
+
+    # The auto z calibration plugin is a separate repository: point its
+    # update_manager entry at the fork matching this Klippain fork so the
+    # updater does not track the upstream repository instead.
+    # Generate z_calibration.conf ONLY in user config (not in repo) to avoid dirty git status.
+    mkdir -p "$(dirname "${z_calibration_conf}")"
+    cat > "${z_calibration_conf}" <<EOF
+[update_manager client z_calibration]
+type: git_repo
+path: ~/klipper_z_calibration
+origin: ${FORK_ZCALIB_REPO_URL}
+install_script: install.sh
+managed_services: klipper
+EOF
+    printf "[MOONRAKER] Generated %s: origin=%s\n\n" "${z_calibration_conf}" "${FORK_ZCALIB_REPO_URL}"
+}
+
+
 # Step 2: Check if the git config folder exist (or download it)
 function check_download {
-    local frixtemppath frixreponame
+    local frixtemppath frixreponame frixbranchname
     frixtemppath="$(dirname ${FRIX_CONFIG_PATH})"
     frixreponame="$(basename ${FRIX_CONFIG_PATH})"
-    frixbranchname="${FRIX_BRANCH}"
+    frixbranchname="${FORK_BRANCH}"
 
     if [ ! -d "${FRIX_CONFIG_PATH}" ]; then
-        echo "[DOWNLOAD] Downloading Klippain repository..."
-        if git -C $frixtemppath clone -b $frixbranchname https://github.com/Frix-x/klippain.git $frixreponame; then
+        echo "[DOWNLOAD] Downloading ${FORK_NAME} repository..."
+        if git -C $frixtemppath clone -b $frixbranchname ${FORK_REPO_URL} $frixreponame; then
             printf "[DOWNLOAD] Download complete!\n\n"
         else
             echo "[ERROR] Download of Klippain git repository failed!"
@@ -130,9 +276,14 @@ function install_config {
     mkdir -p ${USER_CONFIG_PATH}
 
     # Symlink Frix-x config folders (read-only git repository) to the user's config directory
-    for dir in config macros scripts moonraker; do
+    for dir in config macros scripts; do
         ln -fsn ${FRIX_CONFIG_PATH}/$dir ${USER_CONFIG_PATH}/$dir
     done
+
+    # Copy moonraker directory (not symlink) so we can patch fork-specific configs
+    # without dirtying the upstream git repository
+    rm -rf "${USER_CONFIG_PATH}/moonraker"
+    cp -a "${FRIX_CONFIG_PATH}/moonraker" "${USER_CONFIG_PATH}/moonraker"
 
     # Detect if it's a first install by looking at the .VERSION file to ask for the config
     # template install. If the config is already installed, nothing need to be done here
@@ -149,15 +300,16 @@ function install_config {
         install_mcu_templates
     fi
 
-    # CHMOD the scripts to be sure they are all executables (Git should keep the modes on files but it's to be sure)
-    chmod +x ${FRIX_CONFIG_PATH}/install.sh
-    chmod +x ${FRIX_CONFIG_PATH}/uninstall.sh
-
     # Symlink the gcode_shell_command.py file in the correct Klipper folder (erased to always get the last version)
     ln -fsn ${FRIX_CONFIG_PATH}/scripts/gcode_shell_command.py ${KLIPPER_PATH}/klippy/extras
+    # Symlink the axis twist compensation dockable probe plugin in the correct Klipper folder
+    ln -fsn ${FRIX_CONFIG_PATH}/scripts/axis_twist_compensation_dockable.py ${KLIPPER_PATH}/klippy/extras
 
-    # Create or update the config version tracking file in the user config directory
-    git -C ${FRIX_CONFIG_PATH} rev-parse HEAD > ${USER_CONFIG_PATH}/.VERSION
+    # Create or update the config version tracking file with current and previous commit hashes
+    local current_hash previous_hash
+    current_hash="$(git -C ${FRIX_CONFIG_PATH} rev-parse HEAD)"
+    previous_hash="$(cat ${PREVIOUS_VERSION_PATH} 2>/dev/null || echo '')"
+    printf "COMMIT=%s\nPREVIOUS=%s\n" "${current_hash}" "${previous_hash}" > ${USER_CONFIG_PATH}/.VERSION
 }
 
 
@@ -191,6 +343,12 @@ function build_template_menu_entries {
 function install_mcu_templates {
     local install_template file_list display_list main_template install_toolhead_template toolhead_template install_mmu_template install_expander_template expander_template
     local display_name selected_file selected_name
+
+    if is_non_interactive; then
+        printf "[CONFIG] Non-interactive mode, skipping MCU template installation.\n"
+        printf "[CONFIG] You will need to manually populate your mcu.cfg file.\n\n"
+        return
+    fi
 
     read < /dev/tty -rp "[CONFIG] Would you like to select and install MCU wiring templates files? (Y/n) " install_template
     if [[ -z "$install_template" ]]; then
@@ -331,6 +489,35 @@ function restart_klipper {
     sudo systemctl restart klipper
 }
 
+# Step 6: Run the post-update orchestrator after Klipper has restarted.
+#         This generates the variable sync, module detection, and changelog report.
+function run_post_update {
+    local current_hash previous_hash
+
+    # Read current and previous hashes from .VERSION
+    current_hash="$(grep '^COMMIT=' ${USER_CONFIG_PATH}/.VERSION 2>/dev/null | cut -d= -f2 || echo '')"
+    previous_hash="$(grep '^PREVIOUS=' ${USER_CONFIG_PATH}/.VERSION 2>/dev/null | cut -d= -f2 || echo '')"
+
+    # Skip post-update on first install (no previous version)
+    if [ -z "${previous_hash}" ] || [ "${previous_hash}" = "${current_hash}" ]; then
+        printf "[POST-UPDATE] First install or no version change detected, skipping post-update.\n\n"
+        rm -f "${PREVIOUS_VERSION_PATH}"
+        return 0
+    fi
+
+    printf "[POST-UPDATE] Running post-update orchestrator...\n"
+    python3 ${FRIX_CONFIG_PATH}/scripts/update_postprocess.py \
+        --repo ${FRIX_CONFIG_PATH} \
+        --user-config ${USER_CONFIG_PATH} \
+        --old-commit "${previous_hash}" \
+        --new-commit "${current_hash}" || true
+
+    # Clean up the previous version file
+    rm -f "${PREVIOUS_VERSION_PATH}"
+
+    printf "[POST-UPDATE] Post-update complete.\n\n"
+}
+
 
 BACKUP_DIR="${BACKUP_PATH}/$(date +'%Y_%m_%d-%H%M%S')"
 
@@ -340,12 +527,18 @@ printf "======================================\n\n"
 
 # Run steps
 preflight_checks
+select_fork
+# Download first so the moonraker patch below also runs on a first
+# install, where the repository does not exist before this script clones it
 check_download
+save_previous_version
 backup_config
 install_config
+patch_moonraker_config
 restart_klipper
+run_post_update
 
-wget -O - https://raw.githubusercontent.com/Frix-x/klippain-shaketune/main/install.sh | bash
+wget -O - "${FORK_SHAKETUNE_URL}" | bash || true
 
-echo "[POST-INSTALL] Everything is ok, Klippain installed and up to date!"
-echo "[POST-INSTALL] Be sure to check the breaking changes on the release page: https://github.com/Frix-x/klippain/releases"
+echo "[POST-INSTALL] Everything is ok, ${FORK_NAME} installed and up to date!"
+echo "[POST-INSTALL] Be sure to check the breaking changes on the release page: ${FORK_RELEASES_URL}"
