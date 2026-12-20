@@ -213,6 +213,8 @@ Each material can have:
 | `variable_purge_bucket_xyz` | `-1, -1, -1` | Purge bucket position (mm) |
 | `variable_purge_distance` | `30` | Amount to purge (mm) |
 | `variable_purge_ooze_time` | `10` | Wait time after purge for nozzle ooze (seconds) |
+| `variable_purge_ignore_z_position` | `false` | When true, skip Z move during purge/clean, use _CONDITIONAL_MOVE_TO_PURGE_BUCKET logic |
+| `variable_purge_safe_z_height` | `30` | Safe Z height (mm) for Z-ignore mode; nozzle Z-hops to this height if current Z is below it |
 | `variable_purgeclean_servo_angle_retracted` | `0` | Servo angle for retracted position (if applicable) |
 | `variable_purgeclean_servo_angle_deployed` | `90` | Servo angle for deployed position (if applicable) |
 

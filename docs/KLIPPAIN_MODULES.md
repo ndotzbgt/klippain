@@ -103,7 +103,7 @@
 | Module | File | What It Handles |
 |--------|------|-----------------|
 | **Prime Line** | `macros/helpers/prime_line.cfg` | Adaptive start point/direction, purge, wipe |
-| **Nozzle Cleaning** | `macros/helpers/nozzle_cleaning.cfg` | Brush wipe, purge bucket, servo deploy |
+| **Nozzle Cleaning** | `macros/helpers/nozzle_cleaning.cfg` | Brush wipe, purge bucket, servo deploy, Z-ignore mode, safe Z-hop |
 | **Brush/Purge** | `variables.cfg` | Position, width, brush count, purge distance |
 
 **Key variables:** `variable_prime_line_adaptive_mode`, `variable_brush_xyz`, `variable_purge_bucket_xyz`

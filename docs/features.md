@@ -13,6 +13,7 @@ Here you can find a list of all the custom features availables in the macros or 
 
   - [Adaptive bed mesh](./features/adaptive_bed_mesh.md) to mesh only where and when it's needed
   - [Axis twist compensation](./features/axis_twist_compensation.md) to correct the probe bias of a twisted gantry, with a dockable probe aware calibration wizard
+  - [Nozzle cleaning](./features/nozzle_cleaning.md) Z-ignore mode, safe Z-hop, and brush cleaning with purge bucket support
   - Easy [pressure advance calibration](./features/pa_calibration.md) macro
   - Easy [flow calibration](./features/flow_calibration.md) macro
   - Automatic [input shaper workflow](./features/is_workflow.md) to calibrate it without using SSH
