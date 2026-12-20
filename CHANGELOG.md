@@ -12,6 +12,11 @@
 ### 💼 Other
 - docs(mmu): Updated MMU documentation for Happy Hare v4
 - docs: Added Happy Hare v3→v4 migration guide
+- feat(park): Add variable_park_z_max_reference and variable_park_z_max_margin options
+  - variable_park_z_max_reference: Enable Z_MAX as park lift reference height
+  - variable_park_z_max_margin: Configurable margin below Z_MAX (default 10mm)
+  - Full backward compatibility: default false, existing configs unchanged
+
 
 ## [4.4.0-beta.1]
 

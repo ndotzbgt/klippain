@@ -62,6 +62,8 @@ The `variables.cfg` file allows you to customize macro behavior without modifyin
 |----------|---------|-------------|
 | `variable_park_position_xy` | `-1, -1` | Park position for pause, end_print, etc. (mm) |
 | `variable_park_lift_z` | `50` | Z height to lift to when parking (mm) |
+| `variable_park_z_max_reference` | `false` | When true, park lifts to (Z_MAX - margin) instead of variable_park_lift_z |
+| `variable_park_z_max_margin` | `10` | Margin below Z_MAX (mm) used with variable_park_z_max_reference: true |
 
 ## Pause and End Print Behavior
 
